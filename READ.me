@@ -1,0 +1,26 @@
+# WebAR Lab - HW1
+
+## Overview
+This project is a marker-based AR app using **A-Frame** and **AR.js**.  
+When pointing the camera at the **HIRO marker**, a 3D axe model appears, plays a countdown sound, and then triggers an extra animation.  
+
+## Features
+- Tracks the **HIRO marker**.
+- Displays a **3D axe model** (`Axe.glb`).
+- Animations:
+  - Idle rotation and bobbing.
+  - Special jump + spin after the countdown sound finishes.
+- Interaction:
+  - Buttons to toggle visibility and scale.
+  - Clicking the model also toggles visibility.
+- Plays a **countdown sound** when the marker is found.
+- Simple on-screen UI with instructions.
+
+## How to Run
+1. Open `index.html` with a local server (e.g. VS Code Live Server).
+2. Allow camera access.
+3. Point the camera at a printed or on-screen **HIRO marker**:  
+
+## Assets
+- 3D model: `Axe.glb` (placed in `assets/` folder). - https://poly.pizza/m/lmO4Yq56e5
+- Sound: `count.mp3` (placed in `assets/` folder). - https://pixabay.com/sound-effects/search/10%20second%20count%20down/
