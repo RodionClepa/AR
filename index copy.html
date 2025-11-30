@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>WebAR Lab - HW1</title>
+    <!-- A-Frame & AR.js -->
+    <script src="https://aframe.io/releases/1.2.0/aframe.min.js"></script>
+    <script src="https://cdn.rawgit.com/jeromeetienne/AR.js/2.2.1/aframe/build/aframe-ar.js"></script>
+
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        font-family: sans-serif;
+      }
+      #overlay {
+        position: fixed;
+        top: 10px;
+        left: 10px;
+        background: rgba(0, 0, 0, 0.6);
+        color: white;
+        padding: 10px;
+        border-radius: 5px;
+        font-size: 14px;
+        z-index: 2;
+      }
+      button {
+        margin: 5px;
+        padding: 5px 10px;
+        border: none;
+        border-radius: 4px;
+        background: #4cc3d9;
+        color: white;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+
+  <body>
+    <!-- UI overlay -->
+    <div id="overlay">
+      <p>Point your camera at the HIRO marker.</p>
+      <button id="toggle-color">Toggle Color</button>
+      <button id="toggle-scale">Toggle Scale</button>
+    </div>
+
+    <!-- AR Scene -->
+    <!-- Inside <a-scene> -->
+    <a-scene
+      vr-mode-ui="enabled: false"
+      renderer="antialias: true; colorManagement: true"
+      embedded
+      arjs="sourceType: webcam; debugUIEnabled: false;"
+    >
+      <!-- Assets: preload your model -->
+      <a-assets>
+        <a-asset-item id="axeModel" src="assets/Axe.glb"></a-asset-item>
+        <audio id="countSound" src="assets/count.mp3" preload="auto"></audio>
+      </a-assets>
+
+      <!-- Lighting -->
+      <a-entity light="type: ambient; intensity: 0.8"></a-entity>
+      <a-entity
+        light="type: directional; intensity: 0.8"
+        position="1 1 0"
+      ></a-entity>
+
+      <!-- Marker -->
+      <a-marker preset="hiro">
+        <a-entity
+          id="model"
+          gltf-model="#axeModel"
+          position="0 0 0"
+          rotation="-90 0 0"
+          scale="0.5 0.5 0.5"
+          animation="property: rotation; to: 0 0 360; loop: true; dur: 8000; easing: linear"
+          animation__bob="property: position; dir: alternate; dur: 1000; loop: true; to: 0 0.2 0"
+          sound="src: #countSound; autoplay: false"
+        >
+        </a-entity>
+
+        <!-- Ground plane -->
+        <a-plane
+          position="0 0 0"
+          rotation="-90 0 0"
+          width="2"
+          height="2"
+          color="#222"
+          opacity="0.25"
+        ></a-plane>
+      </a-marker>
+
+      <a-entity camera></a-entity>
+    </a-scene>
+
+    <script>
+      // Get references
+      const audio = document.getElementById("countSound");
+      const model = document.getElementById("model");
+      const btnColor = document.getElementById("toggle-color");
+      const btnScale = document.getElementById("toggle-scale");
+
+      let colorToggle = false;
+      let scaleToggle = false;
+
+      // Instead of 'color', toggle visibility
+      btnColor.addEventListener("click", () => {
+        colorToggle = !colorToggle;
+        model.setAttribute("visible", colorToggle);
+      });
+
+      // Toggle scale
+      btnScale.addEventListener("click", () => {
+        scaleToggle = !scaleToggle;
+        model.setAttribute(
+          "scale",
+          scaleToggle ? "0.8 0.8 0.8" : "0.5 0.5 0.5"
+        );
+      });
+
+      // Ensure sound is ready before playing
+      audio.addEventListener("loadeddata", () => {
+        console.log("Sound loaded!");
+
+        const marker = document.querySelector("a-marker");
+
+        marker.addEventListener("markerFound", () => {
+          console.log("Marker found");
+          model.components.sound.playSound();
+        });
+
+        marker.addEventListener("markerLost", () => {
+          console.log("Marker lost");
+          model.components.sound.stopSound();
+        });
+      });
+
+      function triggerPostSoundAnim() {
+        console.log("Countdown finished — triggering animation!");
+
+        // Save current base animations so we can restore them
+        const baseRot = model.getAttribute("animation");
+        const baseBob = model.getAttribute("animation__bob");
+
+        // Temporarily stop idle animations to avoid conflicts
+        model.removeAttribute("animation");
+        model.removeAttribute("animation__bob");
+
+        // Burst: quick jump + triple spin
+        model.setAttribute("animation__jump", {
+          property: "position",
+          to: "0 1 0",
+          dur: 800,
+          easing: "easeOutQuad",
+          dir: "alternate",
+          loop: 2,
+        });
+        model.setAttribute("animation__spinfast", {
+          property: "rotation",
+          to: "0 0 1080",
+          dur: 1500,
+          easing: "linear",
+        });
+
+        // After ~1.8s, clean up and restore idle animations
+        setTimeout(() => {
+          model.removeAttribute("animation__jump");
+          model.removeAttribute("animation__spinfast");
+          if (baseRot) model.setAttribute("animation", baseRot);
+          if (baseBob) model.setAttribute("animation__bob", baseBob);
+        }, 1800);
+      }
+
+      // ---- A-FRAME SOUND EVENTS (on the entity, not the <audio>) ----
+      function hookSoundEvents() {
+        model.addEventListener("sound-loaded", () =>
+          console.log("A-Frame: sound-loaded")
+        );
+        model.addEventListener("sound-play", () =>
+          console.log("A-Frame: sound-play")
+        );
+        model.addEventListener("sound-ended", () => {
+          console.log("A-Frame: sound-ended");
+          triggerPostSoundAnim();
+        });
+      }
+
+      // If the sound component is already there, hook now; else wait for it
+      if (model.components.sound) {
+        hookSoundEvents();
+      } else {
+        model.addEventListener("componentinitialized", (e) => {
+          if (e.detail.name === "sound") hookSoundEvents();
+        });
+      }
+
+      // Tap on model also toggles visibility
+      model.addEventListener("click", () => btnColor.click());
+    </script>
+  </body>
+</html>

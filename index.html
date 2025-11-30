@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>WebAR Lab - HW1 (modified)</title>
+    <!-- A-Frame & AR.js (same versions you used) -->
+    <script src="https://aframe.io/releases/1.2.0/aframe.min.js"></script>
+    <script src="https://cdn.rawgit.com/jeromeetienne/AR.js/2.2.1/aframe/build/aframe-ar.js"></script>
+
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        font-family: system-ui, sans-serif;
+      }
+      #overlay {
+        position: fixed;
+        top: 10px;
+        left: 10px;
+        background: rgba(0, 0, 0, 0.65);
+        color: white;
+        padding: 10px;
+        border-radius: 6px;
+        font-size: 14px;
+        z-index: 2;
+        max-width: 360px;
+      }
+      #overlay p {
+        margin: 6px 0;
+      }
+      button {
+        margin: 4px 6px 4px 0;
+        padding: 6px 10px;
+        border-radius: 4px;
+        border: none;
+        cursor: pointer;
+        background: #4cc3d9;
+        color: #000;
+      }
+      #hint {
+        margin-top: 8px;
+        color: #ffd;
+        font-size: 13px;
+      }
+      .small {
+        font-size: 12px;
+        color: #ddd;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="overlay">
+      <strong id="title">WebAR — Sequence Demo</strong>
+      <p id="desc">
+        Story: An ancient <span id="firstName">axe</span> must be found before
+        the <span id="secondName">shield</span> can appear.
+      </p>
+
+      <div>
+        <button id="btn-scenario">Scenario: Default</button>
+        <button id="btn-reset">Reset Progress</button>
+      </div>
+
+      <p id="status" class="small">Status: waiting for any marker...</p>
+      <p id="hint">
+        Tip: Point the camera at the HIRO marker (first) and then the KANJI
+        marker (second). Only one object will be visible at a time.
+      </p>
+    </div>
+
+    <a-scene
+      vr-mode-ui="enabled: false"
+      renderer="antialias: true; colorManagement: true"
+      embedded
+      arjs="sourceType: webcam; debugUIEnabled: false;"
+    >
+      <a-assets>
+        <!-- Primary model: Axe (your existing asset). Replace src if needed. -->
+        <a-asset-item id="axeModel" src="assets/Axe.glb"></a-asset-item>
+        <!-- Secondary model: Shield. If you don't have it, the code falls back to a box. -->
+        <a-asset-item id="shieldModel" src="assets/Shield.glb"></a-asset-item>
+
+        <!-- Sounds (optional) -->
+        <audio id="soundA" src="assets/count.mp3" preload="auto"></audio>
+        <audio id="soundB" src="assets/reveal.mp3" preload="auto"></audio>
+      </a-assets>
+
+      <!-- Lighting -->
+      <a-entity light="type: ambient; intensity: 0.9"></a-entity>
+      <a-entity
+        light="type: directional; intensity: 0.8"
+        position="1 2 0"
+      ></a-entity>
+
+      <!-- MARKER 1: HIRO (first required) -->
+      <a-marker id="marker1" preset="hiro">
+        <a-entity
+          id="model1"
+          class="art-object"
+          gltf-model="#axeModel"
+          position="0 0 0"
+          rotation="-90 0 0"
+          scale="0.5 0.5 0.5"
+          animation="property: rotation; to: 0 0 360; loop: true; dur: 8000; easing: linear"
+          animation__bob="property: position; dir: alternate; dur: 1200; loop: true; to: 0 0.18 0"
+          sound="src: #soundA; autoplay: false"
+        >
+        </a-entity>
+
+        <a-plane
+          position="0 0 0"
+          rotation="-90 0 0"
+          width="2"
+          height="2"
+          color="#111"
+          opacity="0.2"
+        ></a-plane>
+      </a-marker>
+
+      <!-- MARKER 2: KANJI (second, locked until marker1 scanned) -->
+      <a-marker id="marker2" preset="kanji">
+        <!-- show model if asset exists, else fallback box -->
+        <a-entity
+          id="model2"
+          class="art-object"
+          position="0 0 0"
+          rotation="-90 0 0"
+          scale="0.6 0.6 0.6"
+          animation="property: rotation; to: 0 360 0; loop: true; dur: 10000; easing: linear"
+          sound="src: #soundB; autoplay: false"
+        >
+          <a-entity id="model2-gltf" gltf-model="#shieldModel"></a-entity>
+          <a-box
+            id="model2-fallback"
+            depth="0.4"
+            height="0.8"
+            width="0.8"
+            position="0 0 0"
+          ></a-box>
+        </a-entity>
+
+        <a-plane
+          position="0 0 0"
+          rotation="-90 0 0"
+          width="2"
+          height="2"
+          color="#111"
+          opacity="0.2"
+        ></a-plane>
+      </a-marker>
+
+      <a-entity camera></a-entity>
+    </a-scene>
+
+    <script>
+      // ---------- State ----------
+      const scanned = { marker1: false, marker2: false };
+      let activeMarker = null; // currently 'owned' marker (only one object visible at a time)
+      const scenarios = ["Default", "AfterFirst", "CombinedReveal"];
+      let scenarioIndex = 0;
+
+      // ---------- DOM refs ----------
+      const marker1 = document.getElementById("marker1");
+      const marker2 = document.getElementById("marker2");
+      const model1 = document.getElementById("model1");
+      // Ensure we hook A-Frame sound events for model1 (first object)
+      function hookModel1Sound() {
+        if (!model1) return;
+        // When the sound ends, hide the model and clear activeMarker so the second marker can appear
+        model1.addEventListener("sound-ended", () => {
+          console.log(
+            "model1: sound-ended -> auto-hide and unlock second object"
+          );
+          model1.setAttribute("visible", false);
+          activeMarker = null;
+          setStatus(
+            "First object finished — you can now scan the second object."
+          );
+          // If marker2 was already present (detected while first was playing), immediately show it
+          if (marker2 && marker2.object3D && marker2.object3D.visible) {
+            showObjectForMarker("marker2");
+          }
+        });
+      }
+
+      // If sound component already initialized, attach now; else wait for it
+      if (model1.components && model1.components.sound) hookModel1Sound();
+      else
+        model1.addEventListener("componentinitialized", (e) => {
+          if (e.detail.name === "sound") hookModel1Sound();
+        });
+
+      const model2 = document.getElementById("model2");
+
+      const status = document.getElementById("status");
+      const btnScenario = document.getElementById("btn-scenario");
+      const btnReset = document.getElementById("btn-reset");
+      const title = document.getElementById("title");
+      const descFirst = document.getElementById("firstName");
+      const descSecond = document.getElementById("secondName");
+
+      // Set narrative names
+      descFirst.textContent = "Axe (artifact)";
+      descSecond.textContent = "Shield (seal)";
+
+      // Initialize: hide both models until markers found (visibility controlled by code)
+      model1.setAttribute("visible", false);
+      model2.setAttribute("visible", false);
+      // hide fallback or gltf depending on model availability
+      document
+        .getElementById("model2-gltf")
+        .addEventListener("model-error", () => {
+          // if glTF fails to load, keep box visible; else hide box
+          document
+            .getElementById("model2-fallback")
+            .setAttribute("visible", true);
+        });
+      document
+        .getElementById("model2-gltf")
+        .addEventListener("model-loaded", () => {
+          document
+            .getElementById("model2-fallback")
+            .setAttribute("visible", false);
+        });
+
+      // ---------- Utility functions ----------
+      function hideAllObjects() {
+        document
+          .querySelectorAll(".art-object")
+          .forEach((ent) => ent.setAttribute("visible", false));
+      }
+
+      function showObjectForMarker(markerId) {
+        // Only show if rules allow
+        if (markerId === "marker2" && !scanned.marker1) {
+          // locked scenario: marker2 needs marker1 scanned first
+          setStatus(
+            "The second object is locked — find the first object first."
+          );
+          return;
+        }
+
+        // If another marker currently owns the scene, ignore new ones
+        if (activeMarker && activeMarker !== markerId) {
+          setStatus(
+            "Another object is active — move it out of view to unlock the next."
+          );
+          return;
+        }
+
+        // Show selected, hide others
+        hideAllObjects();
+        const model = markerId === "marker1" ? model1 : model2;
+        model.setAttribute("visible", true);
+        activeMarker = markerId;
+        scanned[markerId] = true;
+
+        // Play sound if present
+        if (model.components && model.components.sound) {
+          try {
+            model.components.sound.playSound();
+          } catch (e) {
+            /* ignore */
+          }
+        }
+
+        setStatus("Showing: " + (markerId === "marker1" ? "Axe" : "Shield"));
+
+        // scenario-specific reactions
+        if (scenarioIndex === 1 && markerId === "marker1") {
+          // AfterFirst scenario: a special highlight spin
+          model.setAttribute(
+            "animation__highlight",
+            "property: rotation; to: 0 720 0; dur: 1200; easing: easeInOutQuad"
+          );
+          setTimeout(() => model.removeAttribute("animation__highlight"), 1400);
+        }
+
+        // If both scanned -> possible combined reveal
+        if (scanned.marker1 && scanned.marker2) {
+          if (scenarioIndex === 2) triggerCombinedReveal();
+        }
+      }
+
+      function setStatus(text) {
+        status.textContent = "Status: " + text;
+      }
+
+      function clearActiveIfLost(markerId) {
+        if (activeMarker === markerId) {
+          // hide model belonging to this marker
+          const model = markerId === "marker1" ? model1 : model2;
+          model.setAttribute("visible", false);
+          activeMarker = null;
+          setStatus(
+            "Object removed from view. You may scan other objects now."
+          );
+        }
+      }
+
+      // Combined reveal: both objects have been scanned
+      function triggerCombinedReveal() {
+        setStatus("Combined reveal unlocked — playing joint animation.");
+        // Show a synchronized flash/spin on both objects
+        hideAllObjects();
+        model1.setAttribute("visible", true);
+        model2.setAttribute("visible", true);
+
+        // quick synchronized animation
+        model1.setAttribute(
+          "animation__burst",
+          "property: position; to: 0 0.9 0; dur: 700; dir: alternate; loop: 2"
+        );
+        model2.setAttribute(
+          "animation__burst",
+          "property: position; to: 0 0.9 0; dur: 700; dir: alternate; loop: 2"
+        );
+
+        // play longer reveal sound on model2 if available
+        if (model2.components && model2.components.sound) {
+          try {
+            model2.components.sound.playSound();
+          } catch (e) {}
+        }
+
+        // after the reveal, restore idle rot/bob animations and set both invisible so user can re-scan
+        setTimeout(() => {
+          model1.removeAttribute("animation__burst");
+          model2.removeAttribute("animation__burst");
+          model1.setAttribute("visible", false);
+          model2.setAttribute("visible", false);
+          activeMarker = null;
+          setStatus(
+            "Combined reveal completed. You can scan objects again or RESET to try another scenario."
+          );
+        }, 1800);
+      }
+
+      // ---------- Marker event handlers ----------
+      marker1.addEventListener("markerFound", () => {
+        console.log("marker1 found");
+        showObjectForMarker("marker1");
+      });
+      marker1.addEventListener("markerLost", () => {
+        console.log("marker1 lost");
+        clearActiveIfLost("marker1");
+      });
+
+      marker2.addEventListener("markerFound", () => {
+        console.log("marker2 found");
+        showObjectForMarker("marker2");
+      });
+      marker2.addEventListener("markerLost", () => {
+        console.log("marker2 lost");
+        clearActiveIfLost("marker2");
+      });
+
+      // ---------- Interaction: click toggles per scenario ----------
+      function onModelClick(e) {
+        const ent = e.currentTarget;
+        if (scenarioIndex === 0) {
+          // Default -> toggle visibility (simple interaction)
+          const vis = ent.getAttribute("visible");
+          ent.setAttribute("visible", !vis);
+          setStatus("Toggled visibility of the object.");
+        } else if (scenarioIndex === 1) {
+          // AfterFirst -> quick spin
+          ent.setAttribute(
+            "animation__spinfast",
+            "property: rotation; to: 0 1080 0; dur: 1200; easing: linear"
+          );
+          setTimeout(() => ent.removeAttribute("animation__spinfast"), 1300);
+          setStatus("Quick spin triggered (interaction).");
+        } else if (scenarioIndex === 2) {
+          // CombinedReveal scenario: clicking accelerates reveal if both scanned
+          if (scanned.marker1 && scanned.marker2) triggerCombinedReveal();
+          else
+            setStatus(
+              "Combined reveal requires both objects to be scanned first."
+            );
+        }
+      }
+
+      model1.addEventListener("click", onModelClick);
+      model2.addEventListener("click", onModelClick);
+
+      // ---------- UI controls ----------
+      btnScenario.addEventListener("click", () => {
+        scenarioIndex = (scenarioIndex + 1) % scenarios.length;
+        btnScenario.textContent = "Scenario: " + scenarios[scenarioIndex];
+        setStatus("Switched to scenario: " + scenarios[scenarioIndex]);
+      });
+
+      btnReset.addEventListener("click", () => {
+        scanned.marker1 = false;
+        scanned.marker2 = false;
+        activeMarker = null;
+        hideAllObjects();
+        setStatus("Progress reset. Scan the first object (HIRO) to begin.");
+      });
+
+      // Provide initial status
+      setStatus(
+        "Waiting: scan the first object (HIRO). Only one object appears at a time."
+      );
+
+      // ---------- Optional: keyboard shortcuts to help testing on desktop ----------
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "1") {
+          // simulate marker1 found
+          showObjectForMarker("marker1");
+        } else if (e.key === "2") {
+          // simulate marker2 found
+          showObjectForMarker("marker2");
+        } else if (e.key === "r") {
+          // reset
+          btnReset.click();
+        }
+      });
+    </script>
+  </body>
+</html>
